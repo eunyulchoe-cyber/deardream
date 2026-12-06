@@ -20,6 +20,22 @@
     const s = `${d.getFullYear()}.${pad(d.getMonth() + 1)}.${pad(d.getDate())} (${days[d.getDay()]})`;
     return withTime ? `${s} ${pad(d.getHours())}:${pad(d.getMinutes())}` : s;
   }
+  function luxDate(iso, withTime, withKicker) {
+    const d = new Date(iso);
+    const days = ["일", "월", "화", "수", "목", "금", "토"];
+    const num = `${d.getFullYear()}.${pad(d.getMonth() + 1)}.${pad(d.getDate())}`;
+    const dow = `(${days[d.getDay()]})`;
+    const time = withTime ? ` <span class="lux-time">${pad(d.getHours())}:${pad(d.getMinutes())}</span>` : "";
+    const kicker = withKicker ? '<span class="lux-kicker">DREAM JOURNAL</span><span class="lux-dot">·</span>' : "";
+    return `${kicker}<span class="lux-num">${num}</span> <span class="lux-dow">${dow}</span>${time}`;
+  }
+  function dressReadingKicker() {
+    const k = document.querySelector("#reading-card .kicker");
+    if (!k || k.dataset.lux) return;
+    k.dataset.lux = "1";
+    const ko = (k.textContent || "").trim();
+    k.innerHTML = `<span class="lux-kicker">DREAM JOURNAL</span><span class="lux-ko">${ko}</span>`;
+  }
   const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -39,6 +55,7 @@
       return;
     }
     $("#rec").addEventListener("click", () => {
+      if (window.DDShell) DDShell.haptic(vstate === "idle" ? "Medium" : "Light");
       if (vstate === "idle") startRecording();
       else if (vstate === "starting") { stopAfterStart = true; setVoiceUI("stopping"); }
       else if (vstate === "recording") stopRecording();
@@ -149,11 +166,14 @@
   function startLoading() {
     show("loading");
     $("#loading-slow").hidden = true; $("#loading-offline").hidden = true;
+    const lines = ["어젯밤의 결을 살피는 중…", "장면을 고르는 중…", "따뜻한 문장으로 정리하는 중…", "짧은 이야기로 남기는 중…"];
+    let li = 0; $("#loading-line").textContent = lines[0];
+    const lineT = setInterval(() => { li = (li + 1) % lines.length; $("#loading-line").textContent = lines[li]; }, 1800);
     let cancelled = false; let resolveCancel;
     const cancelP = new Promise((r) => (resolveCancel = r));
     const slowT = setTimeout(() => { $("#loading-slow").hidden = false; $("#loading-offline").hidden = false; }, 5000);
     loadingCancel = () => { if (!cancelled) { cancelled = true; resolveCancel(); } };
-    return { cancelP, done: () => { clearTimeout(slowT); loadingCancel = null; } };
+    return { cancelP, done: () => { clearTimeout(slowT); clearInterval(lineT); loadingCancel = null; } };
   }
   async function interpretOrOffline(raw, force) {
     const L = startLoading();
@@ -186,7 +206,7 @@
   /* ---------- 결과 ---------- */
   function renderResult(e) {
     current = e;
-    $("#result-date").textContent = fmt(e.createdAt);
+    $("#result-date").innerHTML = luxDate(e.createdAt, true, true); $("#result-date").classList.add("lux-result-meta"); dressReadingKicker();
     const offline = e.pending || e.mode === "offline";
     const pill = $("#result-mode");
     pill.hidden = e.mode !== "mock" && e.mode !== "fallback" && !offline;
@@ -207,7 +227,8 @@
     ol.innerHTML = "";
     e.scenes.forEach((s, i) => {
       const li = document.createElement("li");
-      li.className = "scene";
+      li.className = "scene enter";
+      li.style.setProperty("--i", i);
       const img = e.images && e.images[i];
       li.innerHTML = `${img ? `<img src="${esc(img)}" alt="장면 ${i + 1} 그림" loading="lazy" />` : ""}<p class="scene-t">${esc(s.title || "장면 " + (i + 1))}</p><p>${esc(s.body)}</p>`;
       ol.appendChild(li);
@@ -218,6 +239,13 @@
     setUnlockButton();
     $("#character").value = localStorage.getItem("dd.character") || "";
     $("#report").hidden = offline || !e.reading;
+    const card = $("#reading-card");
+    if (card.dataset.shown !== e.id) {
+      card.classList.remove("reveal");
+      void card.offsetWidth;
+      card.classList.add("reveal");
+      card.dataset.shown = e.id;
+    }
     show("result");
   }
 
@@ -331,6 +359,7 @@
   function setupSW() {
     if (!("serviceWorker" in navigator) || DDAds.isNative()) return;
     navigator.serviceWorker.register("./sw.js").then((reg) => {
+      if (!reg) return;
       const prompt = (w) => {
         const t = $("#toast");
         t.innerHTML = '새 버전이 있습니다. <button type="button" class="linkbtn" id="sw-reload">새로고침</button>';
@@ -352,8 +381,14 @@
 
   /* ---------- 연결 ---------- */
   function bind() {
-    $("#date-line").textContent = fmt(new Date().toISOString(), false);
+    $("#date-line").innerHTML = luxDate(new Date().toISOString(), false, false);
+    if ($("#greet")) $("#greet").textContent = (window.DDShell && DDShell.greeting()) || "";
+    if ($("#menu-ver")) $("#menu-ver").textContent = window.DD_CONFIG.APP_VERSION;
     $("#home").onclick = () => { if (vstate === "idle") show("wake"); };
+    $("#menu").onclick = () => { DDShell && DDShell.haptic && DDShell.haptic(); $("#menu-dialog").showModal(); };
+    $("#menu-close").onclick = () => $("#menu-dialog").close();
+    $("#menu-onboard").onclick = () => { $("#menu-dialog").close(); DDShell.openOnboard(); };
+    if ($("#archive-new")) $("#archive-new").onclick = () => show("wake");
     $("#to-draft").onclick = () => { show("draft"); $("#draft-note").focus(); };
     $("#to-archive").onclick = renderArchive;
     $("#result-archive").onclick = renderArchive;
@@ -361,7 +396,7 @@
     $("#draft-back").onclick = () => show("wake");
     $("#draft-more").onclick = () => { show("wake"); if (vstate === "idle" && !$("#rec").disabled) startRecording(); };
     $("#draft-note").addEventListener("input", updateCount);
-    $("#go").onclick = submit;
+    $("#go").onclick = () => { if (window.DDShell) DDShell.haptic("Medium"); submit(); };
     $("#new-dream").onclick = () => show("wake");
     $("#unlock").onclick = unlockImages;
     $("#reread").onclick = () => current && retryPending(current);
@@ -373,7 +408,8 @@
   }
 
   bind();
-  DDAds.init();
+  const ready = (window.DDShell && DDShell.boot) ? DDShell.boot() : Promise.resolve();
+  ready.then(() => { DDAds.init(); });
   setupSW();
   window.DDApp = { show, renderArchive, voiceState: () => vstate };
 })();
